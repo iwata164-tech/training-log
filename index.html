@@ -3684,7 +3684,7 @@ const RPC = { text: '#e9eef3', muted: '#8d98a6', card: '#1a1f26', card2: '#22293
 const rpImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
 async function rpDraw(R, withHero) {
-  const W = 1080, P = 60, IW = W - 2 * P, cv = document.createElement('canvas'); cv.width = W; cv.height = 2600 + Math.max(0, R.order.length - 8) * 92 + Math.max(0, R.prs.length - 4) * 58;
+  const W = 1080, P = 60, IW = W - 2 * P, cv = document.createElement('canvas'); cv.width = W; cv.height = 2600 + (R.unit === 'month' ? 1300 : R.unit === 'week' ? 400 : 0) + Math.max(0, R.order.length - 8) * 92 + Math.max(0, R.prs.length - 4) * 58;
   const c = cv.getContext('2d'); c.textBaseline = 'alphabetic';
   const F = (w, px) => (c.font = `${w} ${px}px ${RP_FONT}`);
   const box = (x, y, w, h, r, fill) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); c.fillStyle = fill; c.fill(); };
@@ -3730,17 +3730,77 @@ async function rpDraw(R, withHero) {
   }
   y += 170 + 24;
 
-  // 週：曜日ごとのトレーニング
-  if (unit === 'week') {
-    box(P, y, IW, 130, 24, RPC.card);
-    const gw = IW / 7;
-    for (let i = 0; i < 7; i++) {
-      const d = addUnit(key, 'day', i), on = st.days.has(d), cx = P + gw * (i + 0.5);
-      c.beginPath(); c.arc(cx, y + 58, 26, 0, Math.PI * 2); c.fillStyle = on ? RPC.ok : RPC.card2; c.fill();
-      if (on) { F(800, 26); T('✓', cx, y + 67, '#06200f', 'center'); }
-      F(on ? 700 : 400, 22); T('月火水木金土日'[i], cx, y + 112, on ? RPC.text : RPC.muted, 'center');
+  // 週・月：トレーニングした日（週は曜日の列、月はカレンダー）と、日ごとの総重量の推移
+  if (unit === 'week' || unit === 'month') {
+    const nd = unit === 'week' ? 7 : Math.round((pd(addUnit(key, unit, 1)) - pd(key)) / 864e5);
+    const days = Array.from({ length: nd }, (_, i) => addUnit(key, 'day', i));
+    const dv = {}; R.ss.forEach(s => { dv[s.date] = (dv[s.date] || 0) + s.w * s.r; });
+    const td = today(), vols = days.map(d => dv[d] || 0), anyVol = vols.some(v => v > 0);
+    const short = v => (v >= 10000 ? r1(v / 1000) + 't' : v >= 1000 ? r1(v / 1000) + 't' : Math.round(v) + 'kg');
+    const WD = '月火水木金土日';
+
+    // 月：カレンダー（月曜はじまり）
+    if (unit === 'month') {
+      const off = (pd(key).getDay() + 6) % 7, rows = Math.ceil((off + nd) / 7), cw = (IW - 40) / 7, ch = 104, H = 150 + rows * ch;
+      box(P, y, IW, H, 24, RPC.card);
+      F(700, 30); T('トレーニングした日', P + 28, y + 50, RPC.text);
+      F(600, 26); T(`${st.days.size}日 / ${nd}日`, W - P - 28, y + 50, RPC.ok, 'right');
+      for (let i = 0; i < 7; i++) { F(600, 22); T(WD[i], P + 20 + cw * (i + 0.5), y + 100, i === 5 ? '#7fb2ff' : i === 6 ? '#ff8a8a' : RPC.muted, 'center'); }
+      days.forEach((d, i) => {
+        const j = off + i, cx = P + 20 + cw * (j % 7), cy = y + 120 + Math.floor(j / 7) * ch, on = st.days.has(d), fut = d > td;
+        box(cx + 4, cy + 4, cw - 8, ch - 8, 16, on ? '#1f5a3d' : RPC.card2);
+        F(on ? 800 : 500, 26); T(String(i + 1), cx + 18, cy + 38, on ? '#eafff3' : fut ? '#4a525d' : RPC.muted);
+        if (on) { F(700, 21); T(dv[d] ? short(dv[d]) : '✓', cx + cw - 16, cy + ch - 20, RPC.ok, 'right', cw - 24); }
+        if (d === td) { c.strokeStyle = RPC.acc; c.lineWidth = 3; c.beginPath(); c.roundRect ? c.roundRect(cx + 5, cy + 5, cw - 10, ch - 10, 15) : c.rect(cx + 5, cy + 5, cw - 10, ch - 10); c.stroke(); }
+      });
+      y += H + 24;
     }
-    y += 130 + 24;
+
+    // 日ごとの総重量（棒）と累計（線）。前の期間の累計を点線で重ねる
+    if (anyVol || unit === 'week') {
+      const H = unit === 'week' ? 470 : 440;
+      box(P, y, IW, H, 24, RPC.card);
+      F(700, 30); T(unit === 'week' ? 'トレーニングした日と総重量' : '日ごとの総重量の推移', P + 28, y + 50, RPC.text);
+      const gl = P + 28, gr = W - P - 28, top = y + 130, bot = y + H - (unit === 'week' ? 100 : 64), gx = (gr - gl) / nd, bw = Math.min(70, gx * 0.66);
+      const pvs = pv ? (() => { const m = {}; pv.ss.forEach(s => { m[s.date] = (m[s.date] || 0) + s.w * s.r; }); return Array.from({ length: Math.round((pd(key) - pd(addUnit(key, unit, -1))) / 864e5) }, (_, i) => m[addUnit(addUnit(key, unit, -1), 'day', i)] || 0); })() : [];
+      const cum = []; vols.reduce((a, v, i) => (cum[i] = a + v), 0);
+      const pcum = []; pvs.reduce((a, v, i) => (pcum[i] = a + v), 0);
+      const lastI = days.reduce((a, d, i) => (d <= td ? i : a), -1);
+      const cmx = Math.max(cum[nd - 1] || 0, pcum[pcum.length - 1] || 0, 1), bmx = Math.max(...vols, 1);
+      // 凡例
+      F(400, 22); let lx = gl;
+      const leg = (draw, label) => { draw(lx, y + 86); T(label, lx + 34, y + 94, RPC.muted); lx += 34 + c.measureText(label).width + 26; };
+      leg((x, yy) => box(x, yy - 8, 22, 16, 4, RPC.acc), '日ごと');
+      leg((x, yy) => { c.strokeStyle = RPC.acc2; c.lineWidth = 4; c.setLineDash([]); c.beginPath(); c.moveTo(x, yy); c.lineTo(x + 24, yy); c.stroke(); }, '累計');
+      if (pcum.some(v => v > 0)) leg((x, yy) => { c.strokeStyle = RPC.pbar; c.lineWidth = 3; c.setLineDash([6, 5]); c.beginPath(); c.moveTo(x, yy); c.lineTo(x + 24, yy); c.stroke(); c.setLineDash([]); }, `${RP_PREV[unit]}の累計`);
+      c.fillStyle = '#2c343f'; c.fillRect(gl, bot, gr - gl, 2);
+      // 棒（その日の総重量）。自重だけの日は小さな丸
+      days.forEach((d, i) => {
+        const v = vols[i], x = gl + gx * i + (gx - bw) / 2, on = st.days.has(d), h = v ? Math.max(6, (v / bmx) * (bot - top) * 0.92) : 0;
+        if (h) box(x, bot - h, bw, h, Math.min(10, bw / 3), RPC.acc);
+        else if (on) { c.beginPath(); c.arc(x + bw / 2, bot - 12, 8, 0, Math.PI * 2); c.fillStyle = RPC.ok; c.fill(); }
+        if (unit === 'week') {
+          if (v) { F(700, 22); T(short(v), x + bw / 2, bot - h - 10, RPC.text, 'center'); }
+          const fut = d > td, dd = pd(d);
+          F(on ? 800 : 500, 24); T(WD[i], x + bw / 2, bot + 34, on ? RPC.text : fut ? '#4a525d' : RPC.muted, 'center');
+          F(400, 19); T(`${dd.getMonth() + 1}/${dd.getDate()}`, x + bw / 2, bot + 60, fut ? '#4a525d' : RPC.muted, 'center');
+          if (on) { c.beginPath(); c.arc(x + bw / 2, bot + 80, 7, 0, Math.PI * 2); c.fillStyle = RPC.ok; c.fill(); }
+        } else if (i === 0 || (i + 1) % 5 === 0) { F(400, 20); T(String(i + 1), x + bw / 2, bot + 30, RPC.muted, 'center'); }
+      });
+      // 線（累計）
+      const ly = v => bot - (v / cmx) * (bot - top), lxp = i => gl + gx * (i + 0.5);
+      if (pcum.some(v => v > 0)) {
+        c.strokeStyle = RPC.pbar; c.lineWidth = 3; c.setLineDash([8, 7]); c.beginPath();
+        pcum.slice(0, Math.max(nd, 1)).forEach((v, i) => (i ? c.lineTo(lxp(i), ly(v)) : c.moveTo(lxp(i), ly(v)))); c.stroke(); c.setLineDash([]);
+      }
+      if (lastI >= 0 && anyVol) {
+        c.strokeStyle = RPC.acc2; c.lineWidth = 4; c.lineJoin = 'round'; c.beginPath();
+        for (let i = 0; i <= lastI; i++) (i ? c.lineTo(lxp(i), ly(cum[i])) : c.moveTo(lxp(i), ly(cum[i]))); c.stroke();
+        c.beginPath(); c.arc(lxp(lastI), ly(cum[lastI]), 8, 0, Math.PI * 2); c.fillStyle = RPC.acc2; c.fill();
+        F(700, 26); T(`累計 ${fmtVol(cum[lastI])}`, W - P - 28, y + 50, RPC.acc2, 'right');
+      }
+      y += H + 24;
+    }
   }
 
   // 推移のグラフ（週・月・四半期・年）／その日の種目一覧（日）
@@ -3749,7 +3809,7 @@ async function rpDraw(R, withHero) {
     let vals = keys.map(k => bucketStats(k, unit).vol), byVol = vals.some(v => v > 0);
     if (!byVol) vals = keys.map(k => bucketStats(k, unit).ss.length);
     const H = 400; box(P, y, IW, H, 24, RPC.card);
-    F(700, 30); T(byVol ? '総重量の推移' : 'セット数の推移', P + 28, y + 50, RPC.text);
+    F(700, 30); T(`${{ week: '週', month: '月', quarter: '四半期', year: '年' }[unit]}ごとの${byVol ? '総重量' : 'セット数'}`, P + 28, y + 50, RPC.text);
     const top = y + 100, bot = y + H - 56, mx = Math.max(...vals, 1), gx = (IW - 56) / N, bw = Math.min(64, gx * 0.62);
     c.fillStyle = '#2c343f'; c.fillRect(P + 28, bot, IW - 56, 2);
     keys.forEach((k, i) => {
@@ -4051,7 +4111,7 @@ const TUT_TOPICS = [
   { id: 'report', g: '記録を見る・直す', icon: '📣', name: '報告を投稿する', steps: [
     { tab: 'history', setup: () => { hist.unit = 'week'; hist.anchor = null; }, sel: '#view-history .rp-open', t: '報告を開く', b: '<b>「履歴」の上</b>、または「今日の記録」の下の<b>「📣 今日の報告を投稿」</b>から開きます。' },
     { t: '期間を選ぶ', b: '<b>日・週・月・四半期・年</b>から選び、‹ › で前後の期間に動かします（日は日付で選びます）。', mock: TM.period },
-    { t: '内容を整える', b: '<b>文章</b>は記録から自動で作られ（短め／詳しく）、自由に書き直せます。X換算の文字数も出ます。<br><b>報告画像</b>（数字・グラフ・自己ベスト・キャラ）は自動で作られ、オン・オフできます。<b>写真</b>も9枚まで付けられます。', mock: TM.report },
+    { t: '内容を整える', b: '<b>文章</b>は記録から自動で作られ（短め／詳しく）、自由に書き直せます。X換算の文字数も出ます。<br><b>報告画像</b>（数字・トレーニングした日・総重量の推移・自己ベスト・キャラ）は自動で作られ、オン・オフできます。<b>写真</b>も9枚まで付けられます。', mock: TM.report },
     { t: '投稿する', b: '<b>「投稿する」</b>でスマホの共有メニューが開き、X・LINE・Instagramなどに文章と画像をまとめて渡せます。文章はクリップボードにもコピーされます。' },
   ] },
 
