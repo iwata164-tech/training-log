@@ -3679,14 +3679,39 @@ function rpShort(R) {
 const rpXLen = s => [...s].reduce((a, ch) => a + (ch.codePointAt(0) > 0x10ff ? 2 : 1), 0);
 
 // ---------- 報告画像 ----------
+// 長い文字列を幅に合わせて折り返す（「 / 」の区切り→「・」の区切り→1文字ずつ、の順で切る）
+function rpWrap(c, text, widthAt) {
+  const out = []; let cur = '';
+  const tokens = String(text).split(/(?<= \/ |・)/);
+  const push = t => {
+    const w = widthAt(out.length);
+    if (c.measureText(cur + t).width <= w) { cur += t; return; }
+    if (cur) { out.push(cur.replace(/ \/ $/, '')); cur = ''; }
+    const w2 = widthAt(out.length);
+    if (c.measureText(t).width <= w2) { cur = t; return; }
+    for (const ch of t) { if (cur && c.measureText(cur + ch).width > widthAt(out.length)) { out.push(cur); cur = ''; } cur += ch; }
+  };
+  tokens.forEach(push);
+  if (cur) out.push(cur.replace(/ \/ $/, ''));
+  return out.length ? out : [''];
+}
 const RP_FONT = 'system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif';
 const RPC = { text: '#e9eef3', muted: '#8d98a6', card: '#1a1f26', card2: '#222933', acc: '#ff7a1a', acc2: '#ffb066', ok: '#3ecf8e', warn: '#f5b84b', gold: '#f2c230', bar: '#5b4a3d', pbar: '#7c8da3' };
 const rpImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
 async function rpDraw(R, withHero) {
-  const W = 1080, P = 60, IW = W - 2 * P, cv = document.createElement('canvas'); cv.width = W; cv.height = 2600 + (R.unit === 'month' ? 1300 : R.unit === 'week' ? 400 : 0) + Math.max(0, R.order.length - 8) * 92 + Math.max(0, R.prs.length - 4) * 58;
-  const c = cv.getContext('2d'); c.textBaseline = 'alphabetic';
+  const W = 1080, P = 60, IW = W - 2 * P, cv = document.createElement('canvas'); cv.width = W;
+  let c = cv.getContext('2d');
   const F = (w, px) => (c.font = `${w} ${px}px ${RP_FONT}`);
+  // 日：種目ごとのセット内容を、省略せずに折り返して全部載せる
+  const RP_LH = 38, dayRows = R.unit === 'day' ? R.order.map(n => {
+    const x = R.ss.filter(s => s.ex === n), v = x.reduce((a, s) => a + s.w * s.r, 0);
+    F(400, 26); const lines = rpWrap(c, rpSetsLine(x), i => IW - 56 - (i === 0 && v ? 250 : 0));
+    return { n, x, v, lines, h: 92 + (lines.length - 1) * RP_LH };
+  }) : [];
+  const dayH = dayRows.reduce((a, r) => a + r.h, 0);
+  cv.height = 2600 + (R.unit === 'month' ? 1300 : R.unit === 'week' ? 400 : 0) + Math.max(0, dayH - 8 * 92) + Math.max(0, R.prs.length - 4) * 58;
+  c = cv.getContext('2d'); c.textBaseline = 'alphabetic';
   const box = (x, y, w, h, r, fill) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); c.fillStyle = fill; c.fill(); };
   const fit = (s, mw) => { s = String(s); if (!mw || c.measureText(s).width <= mw) return s; while (s.length > 1 && c.measureText(s + '…').width > mw) s = s.slice(0, -1); return s + '…'; };
   const T = (s, x, y, col, al = 'left', mw) => { c.fillStyle = col; c.textAlign = al; c.fillText(fit(s, mw), x, y); };
@@ -3820,16 +3845,17 @@ async function rpDraw(R, withHero) {
     });
     y += H + 24;
   } else if (R.order.length) {
-    const rows = R.order, H = 76 + rows.length * 92;
+    const H = 76 + dayH;
     box(P, y, IW, H, 24, RPC.card);
     F(700, 30); T('種目', P + 28, y + 50, RPC.text);
-    rows.forEach((n, i) => {
-      const x = R.ss.filter(s => s.ex === n), o = dayOrm(x), yy = y + 76 + i * 92, pr = R.prs.some(p => p.n === n);
+    let yy = y + 76;
+    dayRows.forEach(({ n, x, v, lines, h }) => {
+      const o = dayOrm(x), pr = R.prs.some(p => p.n === n);
       F(700, 32); T(n, P + 28, yy + 38, RPC.text, 'left', IW - 300);
       if (o) { F(700, 26); T(`${pr ? '🏆 ' : ''}1RM ${r1(o)}kg`, W - P - 28, yy + 38, pr ? RPC.gold : RPC.acc2, 'right'); }
-      const v = x.reduce((a, s) => a + s.w * s.r, 0);
       if (v) { F(700, 26); T(`総重量 ${fmtVol(v)}`, W - P - 28, yy + 76, RPC.text, 'right'); }
-      F(400, 26); T(rpSetsLine(x), P + 28, yy + 76, RPC.muted, 'left', IW - 56 - (v ? 250 : 0));
+      F(400, 26); lines.forEach((ln, j) => { c.fillStyle = RPC.muted; c.textAlign = 'left'; c.fillText(ln, P + 28, yy + 76 + j * RP_LH); });
+      yy += h;
     });
     y += H + 24;
   }
