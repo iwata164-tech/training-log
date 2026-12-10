@@ -156,6 +156,34 @@ details.orm #orm{padding:0 12px 10px}
 details.orm #orm .orm-main{display:none}
 .sugg.done{background:linear-gradient(135deg,rgba(62,207,142,.22),rgba(62,207,142,.06));border-color:rgba(62,207,142,.45)}
 .sugg.done .lbl{color:var(--ok);font-weight:700}
+.plan-h{display:flex;align-items:center;gap:8px}
+.plan-h .lbl{flex:1;margin:0}
+.orm-b{font-size:12px;color:var(--muted);white-space:nowrap}
+.pl-edit{font-size:13px;padding:5px 10px;border-radius:99px;background:rgba(255,255,255,.08);border:1px solid var(--line);color:var(--text);white-space:nowrap;min-height:32px}
+ol.pl{list-style:none;margin:8px 0 6px;padding:0;display:flex;flex-direction:column;gap:4px}
+ol.pl button{display:grid;grid-template-columns:28px 1fr auto 74px;align-items:center;gap:8px;width:100%;text-align:left;padding:7px 8px;border-radius:10px;background:rgba(0,0,0,.18);color:var(--text);min-height:40px}
+ol.pl .no{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:var(--card2);color:var(--muted)}
+ol.pl .pw{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+ol.pl .pw small{font-size:12px;font-weight:400;color:var(--muted)}
+ol.pl .pc{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+ol.pl .act{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+ol.pl .act.miss{color:var(--warn)}
+ol.pl .act.nx{color:var(--acc2);font-weight:700}
+ol.pl li.done .no{background:var(--ok);color:#0b1a12}
+ol.pl li.done .pw{color:var(--muted)}
+ol.pl li.next button{background:rgba(255,122,26,.16);box-shadow:inset 0 0 0 1.5px rgba(255,122,26,.7)}
+.pl-extra{font-size:12px;color:var(--muted);margin:0 0 4px}
+ol.pl-ed{list-style:none;margin:10px 0;padding:0;display:flex;flex-direction:column;gap:8px}
+ol.pl-ed li{display:flex;align-items:center;gap:6px}
+ol.pl-ed .no{width:22px;flex:none;text-align:center;color:var(--muted);font-weight:700}
+ol.pl-ed .stepper{flex:1.6;min-width:0}
+ol.pl-ed .rr{width:56px;flex:none;text-align:center;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;font-size:20px;font-weight:700;padding:10px 0;outline:none;-moz-appearance:textfield}
+ol.pl-ed .rr::-webkit-inner-spin-button{display:none}
+ol.pl-ed .stepper{margin-top:0}
+ol.pl-ed .stepper input{font-size:20px}
+ol.pl-ed .u{font-size:12px;color:var(--muted);white-space:nowrap}
+ol.pl-ed .pc{width:40px;flex:none;text-align:right;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+ol.pl-ed .x{width:32px;height:32px}
 .orm:empty{display:none}
 .orm-main{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .orm-main .lbl{margin:0}
@@ -831,10 +859,11 @@ function loadState() {
     sets: d.sets || [],
     customEx: d.customEx || [],
     notes: d.notes || {},
+    plans: d.plans || {},
     game: d.game || null,
     patterns: d.patterns || PRESET_PATTERNS.map(p => ({ ...p, items: [...p.items], u: 1 })),
     session: d.session || null,
-    settings: Object.assign({ clientId: '', repMin: 8, repMax: 12, speak: false, rest: 90, weekGoal: 3, confirmRec: true }, d.settings),
+    settings: Object.assign({ clientId: '', repMin: 8, repMax: 12, speak: false, rest: 90, weekGoal: 3, confirmRec: true, planOn: true, ormUp: 2.5 }, d.settings),
     sync: Object.assign({ fileId: null, dirty: false, lastSync: null, connected: false, seq: 0, token: null, tokenExp: 0, email: null }, d.sync),
   };
 }
@@ -846,6 +875,7 @@ const trend = { unit: 'week', metric: null, open: true };
 const hist = { unit: 'day', anchor: null, ex: null, dayMonth: '', metric: 'orm' };
 
 function save() {
+  if (typeof planMemo !== 'undefined') planMemo.clear();
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { toast('端末への保存に失敗しました'); }
 }
@@ -1022,6 +1052,8 @@ function suggest(name, day = today()) {
         : `はじめての種目です。${hi}回がぎりぎりできる重量を探しながら3セット行いましょう。` };
   }
   const last = past[0];
+  const ps = planSuggest(name, day);
+  if (ps) return { ...ps, last, sets: ps.plan.length, w: ps.plan[0].w, r: ps.plan[0].r, up: ps.how === 'up', down: ps.how === 'down' };
   const top = Math.max(...last.sets.map(s => s.w));
   const work = last.sets.filter(s => (top > 0 ? s.w >= top * 0.9 : true));
   const nSets = work.length >= 2 ? Math.min(work.length, 6) : 3;
@@ -1055,6 +1087,148 @@ function suggest(name, day = today()) {
   return { ...base, w: top, r: t, reason: `前回 ${fmtW(top)}で最少${minTop}回 → 同じ重量で${t}回を目指しましょう` };
 }
 
+// ---------- セットの組み方（種目ごとに覚えて、推定1RMから各セットの重量・回数を出す） ----------
+// S.plans = { 種目名: { sets: [{ p: 推定1RMに対する重量の割合, r: 回数 }], lock: 固定, u: 更新時刻 } }（sets:null は「自動に戻す」の印）
+// 記録した各セットには、そのときの目標 pw(重量) pr(回数) pp(割合) po(計算に使った1RM) pn(予定のセット数) を残す
+const planMemo = new Map();
+const r4 = x => Math.round(x * 10000) / 10000;
+const planOn = () => S.settings.planOn !== false;
+function planUsable(name) { const e = exInfo(name).equip; return (INC[e] ?? 2.5) > 0; }
+// 目標どおりに行ったセットか（重量がほぼ同じで、回数を大きく超えていない）
+function setFollows(s, inc) { return s.pr > 0 && s.pw > 0 && s.pp > 0 && Math.abs(s.w - s.pw) <= Math.max(inc * 2, s.pw * 0.1) && s.r <= s.pr + 3; }
+// day の時点で覚えているセットの組み方
+function planFor(name, day = today()) {
+  const key = name + '|' + day; if (planMemo.has(key)) return planMemo.get(key);
+  let res = null;
+  const last = sessions(name).find(x => x.date < day);
+  const st = S.plans && S.plans[name];
+  const lastTs = last ? Math.max(...last.sets.map(s => s.ts || 0)) : 0;
+  if (st && st.sets && st.sets.length && (st.lock || (st.u || 0) >= lastTs)) res = { sets: st.sets.map(x => ({ ...x })), src: 'manual', lock: !!st.lock };
+  else if (last) {
+    const o = dayOrm(last.sets), inc = INC[exInfo(name).equip] ?? 2.5;
+    const ws = last.sets.filter(s => s.w > 0);
+    if (o > 0 && ws.length) {
+      // その日の途中で組み方を直していたら、直す前に記録したセットも直した組み方に合わせる
+      const mid = st && st.sets && st.sets.length && (st.u || 0) > Math.min(...ws.map(s => s.ts || 0)) ? st.sets : null;
+      const sets = ws.map((s, i) => !setFollows(s, inc) ? { p: r4(s.w / o), r: s.r }
+        : mid && (st.u || 0) > (s.ts || 0) && mid[i] ? { ...mid[i] } : { p: s.pp, r: s.pr });
+      // 予定より少ないセットで終えた日は、残りのセットを前の組み方から引き継ぐ
+      const pn = mid ? mid.length : Math.max(0, ...ws.map(s => s.pn || 0));
+      if (sets.length < pn) { const prev = mid ? { sets: mid } : planFor(name, last.date); if (prev) sets.push(...prev.sets.slice(sets.length, pn).map(x => ({ ...x }))); }
+      res = { sets, src: 'auto', from: last.date };
+    }
+  }
+  planMemo.set(key, res);
+  return res;
+}
+// 次回の計算に使う推定1RM
+function planOrm(name, day = today()) {
+  const last = sessions(name).find(x => x.date < day); if (!last) return null;
+  const o = dayOrm(last.sets); if (!(o > 0)) return null;
+  const tg = last.sets.filter(s => s.po > 0 && s.pr > 0 && s.pw > 0);
+  if (!tg.length) return { o, how: 'last' };
+  const po = Math.max(...tg.map(s => s.po)), pn = Math.max(...tg.map(s => s.pn || 0));
+  const ok = tg.length >= pn && tg.every(s => s.r >= s.pr && s.w >= s.pw - 0.01);
+  const up = Math.max(0, +S.settings.ormUp || 0) / 100;
+  if (ok) return { o: Math.max(po * (1 + up), o), how: up > 0 ? 'up' : 'keep', prevTop: Math.max(...tg.map(s => s.pw)) };
+  return { o: Math.min(po, o), how: o < po * 0.99 ? 'down' : 'keep' };
+}
+function planSuggest(name, day = today()) {
+  if (!planOn() || !planUsable(name)) return null;
+  const pl = planFor(name, day), po = pl && planOrm(name, day); if (!pl || !po) return null;
+  const inc = INC[exInfo(name).equip] ?? 2.5;
+  const wOf = (x, o) => Math.max(inc, roundTo(x.p * o, inc));
+  const topSet = pl.sets.reduce((a, b) => (b.p > a.p ? b : a));
+  let o = po.o;
+  // 目標を達成したのに丸めで重量が変わらないときは、いちばん重いセットを1段階上げる
+  if (po.how === 'up' && po.prevTop && wOf(topSet, o) <= po.prevTop) o = (po.prevTop + inc) / topSet.p;
+  const plan = pl.sets.map(x => ({ w: wOf(x, o), r: x.r, p: x.p }));
+  const head = po.how === 'up' ? `前回の目標をすべて達成 → 推定1RMを${r1(o)}kgに上げて計算`
+    : po.how === 'down' ? `前回は目標に届かないセットあり → 推定1RM ${r1(o)}kgで計算し直し`
+    : po.how === 'keep' ? `前回は目標に届かないセットあり → 同じ推定1RM ${r1(o)}kgでもう一度`
+    : `前回の推定1RM ${r1(o)}kgから計算`;
+  return { plan, orm: o, how: po.how, src: pl.src, lock: pl.lock, reason: head + (pl.src === 'manual' ? `（${pl.lock ? '固定した' : '自分で決めた'}組み方）` : '（前回の組み方）') };
+}
+// 今日の n セット目の目標（なければ null）
+const planAt = (sg, i) => (sg && sg.plan && sg.plan[i]) || null;
+// 選んだ種目の重量・回数の欄に、次のセットの目標を入れる
+function fillCur(sg, t) {
+  const np = planAt(sg, t.length);
+  if (np) { cur.w = np.w; cur.r = np.r; }
+  else if (t.length) { const l = t[t.length - 1]; cur.w = l.w; cur.r = l.r; }
+  else { cur.w = sg.w ?? ''; cur.r = sg.r ?? ''; }
+}
+// 読み上げ用
+function planSay(sg, i = 0) {
+  const np = planAt(sg, i);
+  if (np) return `${sg.plan.length}セット。${i + 1}セット目は${fmtW(np.w)}で${np.r}回`;
+  return `${fmtW(sg.w)}で${sg.r}回を${sg.sets}セット`;
+}
+function planHtml(name, sg, t) {
+  const ni = t.length;
+  const rows = sg.plan.map((x, i) => {
+    const d = t[i], miss = d && (d.r < x.r || d.w < x.w - 0.01);
+    return `<li class="${d ? 'done' : ''} ${i === ni ? 'next' : ''}"><button data-pset="${i}" aria-label="${i + 1}セット目 ${fmtW(x.w)} ${x.r}回">
+      <span class="no">${d ? '✓' : i + 1}</span><span class="pw">${fmtW(x.w)} <small>×</small> ${x.r}<small>回</small></span><span class="pc">${Math.round(x.p * 100)}%</span>
+      ${d ? `<span class="act ${miss ? 'miss' : ''}">${d.w === x.w && d.r === x.r ? '目標どおり' : `${fmtW(d.w)}×${d.r}`}</span>` : i === ni ? '<span class="act nx">次</span>' : '<span class="act"></span>'}</button></li>`;
+  }).join('');
+  const extra = t.length > sg.plan.length ? `<p class="pl-extra">＋予定外 ${t.length - sg.plan.length}セット</p>` : '';
+  return `<ol class="pl">${rows}</ol>${extra}`;
+}
+
+// セットの組み方を編集する
+function planDialog(name) {
+  if (!name) return;
+  if (!planUsable(name)) return toast('自重・チューブの種目は回数で提案します');
+  const sg = suggest(name);
+  if (!sg.plan) return toast(planOn() ? 'この種目を1回記録すると、セットの組み方を覚えます' : '設定の「提案の設定」でセットの組み方をオンにしてください');
+  const inc = INC[exInfo(name).equip] ?? 2.5, o = sg.orm;
+  const st = S.plans && S.plans[name];
+  let rows = sg.plan.map(x => ({ w: x.w, r: x.r }));
+  const t = todaySets(name).filter(s => s.w > 0);
+  const rowHtml = (x, i) => `<li data-i="${i}"><span class="no">${i + 1}</span>
+    <div class="stepper"><button data-s="w-" aria-label="重量を下げる">−</button><input data-f="w" type="number" inputmode="decimal" step="any" value="${num(x.w)}" aria-label="${i + 1}セット目の重量"><button data-s="w+" aria-label="重量を上げる">＋</button></div>
+    <span class="u">kg ×</span><input data-f="r" class="rr" type="number" inputmode="numeric" value="${x.r}" aria-label="${i + 1}セット目の回数"><span class="u">回</span>
+    <span class="pc">${o ? Math.round(x.w / o * 100) : '—'}%</span><button class="x" data-s="del" aria-label="${i + 1}セット目を消す">✕</button></li>`;
+  return dialog(`<h3>🧩 ${esc(name)} のセットの組み方</h3>
+    <p class="muted small">各セットの重量は、推定1RM（いま <b>${r1(o)}kg</b>）に対する割合（%）で覚えます。次からは、そのときの推定1RMで重量を計算し直して、セットごとに入れます。</p>
+    <ol class="pl-ed" id="pl-rows"></ol>
+    <div class="row2"><button class="ghost" data-s="add">＋ セットを追加</button>${t.length ? '<button class="ghost" data-s="today">今日の記録から作る</button>' : ''}</div>
+    <label class="toggle"><input id="pl-lock" type="checkbox" ${st && st.sets && st.lock ? 'checked' : ''}> 固定する（記録しても組み方を変えない）</label>
+    <p class="muted small">固定しないときは、記録したセットの組み方を覚えて、次回はそれを使います（目標どおりのセットは今の組み方のまま）。</p>
+    <div class="row2">${st && st.sets ? '<button class="ghost danger-t" data-s="auto">自動に戻す</button>' : '<button class="ghost" data-s="cancel">キャンセル</button>'}<button class="primary" data-s="save">保存</button></div>
+    ${st && st.sets ? '<button class="ghost" data-s="cancel">キャンセル</button>' : ''}`,
+  (m, close) => {
+    const box = m.querySelector('#pl-rows');
+    const draw = () => { box.innerHTML = rows.map(rowHtml).join(''); };
+    draw();
+    box.addEventListener('input', e => {
+      const li = e.target.closest('li'); if (!li) return;
+      const i = +li.dataset.i, f = e.target.dataset.f; if (!f) return;
+      rows[i][f] = +e.target.value || 0;
+      li.querySelector('.pc').textContent = (o ? Math.round(rows[i].w / o * 100) : '—') + '%';
+    });
+    box.addEventListener('focusin', e => { if (e.target.tagName === 'INPUT') e.target.select(); });
+    m.querySelector('.sheet').onclick = e => {
+      const b = e.target.closest('button'); if (!b || !b.dataset.s) return;
+      const li = b.closest('#pl-rows li'), i = li ? +li.dataset.i : -1, c = b.dataset.s;
+      if (c === 'w-' || c === 'w+') { rows[i].w = Math.max(0, num(rows[i].w + (c === 'w+' ? inc : -inc))); return draw(); }
+      if (c === 'del') { if (rows.length <= 1) return toast('1セットは残してください'); rows.splice(i, 1); return draw(); }
+      if (c === 'add') { const l = rows[rows.length - 1]; rows.push({ w: l ? l.w : inc, r: l ? l.r : 8 }); return draw(); }
+      if (c === 'today') { rows = t.map(s => ({ w: s.w, r: s.r })); return draw(); }
+      if (c === 'cancel') return close(null);
+      if (!S.plans) S.plans = {};
+      if (c === 'auto') { S.plans[name] = { sets: null, u: Date.now() }; planMemo.clear(); fillCur(suggest(name), todaySets(name)); touch(); toast('自動（前回の組み方）に戻しました'); return close(true); }
+      if (c === 'save') {
+        if (rows.some(x => !(x.w > 0) || !(x.r >= 1))) return toast('重量と回数を入れてください');
+        S.plans[name] = { sets: rows.map(x => ({ p: r4(x.w / o), r: Math.round(x.r) })), lock: m.querySelector('#pl-lock').checked ? 1 : 0, u: Date.now() };
+        planMemo.clear(); fillCur(suggest(name), todaySets(name));
+        touch(); toast('セットの組み方を保存しました'); return close(true);
+      }
+    };
+  });
+}
+
 // ---------- パターンでの実施 ----------
 const livePatterns = () => S.patterns.filter(p => !p.del);
 function sessionInfo() {
@@ -1070,13 +1244,15 @@ function nextItem(skip) {
   const it = order.find(i => i.done < i.target && i.n !== skip);
   return it ? it.n : null;
 }
-function sugText(sg) { return sg.first ? '初回' : sg.w === 0 ? `${sg.r}回×${sg.sets}` : `${fmtW(sg.w)}×${sg.r}×${sg.sets}`; }
+function sugText(sg) {
+  if (sg.plan) { const p = sg.plan, top = p.reduce((a, b) => (b.w > a.w ? b : a)); return p.every(x => x.w === p[0].w && x.r === p[0].r) ? `${fmtW(top.w)}×${top.r}×${p.length}` : `最大${fmtW(top.w)}×${top.r}・${p.length}セット`; }
+  return sg.first ? '初回' : sg.w === 0 ? `${sg.r}回×${sg.sets}` : `${fmtW(sg.w)}×${sg.r}×${sg.sets}`; }
 function startPattern(id, speak = false) {
   const p = S.patterns.find(x => x.id === id && !x.del); if (!p) return;
   S.session = { pid: p.id, date: today() }; save();
   const first = nextItem(null) || p.items[0];
   if (first) selectEx(first, false); else go('today');
-  if (speak) { const sg = first ? suggest(first) : null; say(`${p.name}を始めます。${p.items.length}種目。最初は${first}${sg && !sg.first ? `、${fmtW(sg.w)}で${sg.r}回を${sg.sets}セット` : ''}`); }
+  if (speak) { const sg = first ? suggest(first) : null; say(`${p.name}を始めます。${p.items.length}種目。最初は${first}${sg && !sg.first ? `、${planSay(sg, todaySets(first).length)}` : ''}`); }
 }
 function endSession() { S.session = null; save(); render(); }
 
@@ -1086,18 +1262,26 @@ function todaySets(name) { return S.sets.filter(s => !s.del && s.date === today(
 function addSets(name, w, r, n = 1) {
   const now = Date.now();
   const g0 = typeof gameSnap === 'function' ? gameSnap() : null;
-  for (let i = 0; i < n; i++) S.sets.push({ id: uid(), date: today(), ts: now + i, ex: name, w: num(w), r: Math.round(r), u: now });
+  const sg = suggest(name), t0 = todaySets(name).length;
+  for (let i = 0; i < n; i++) {
+    const rec = { id: uid(), date: today(), ts: now + i, ex: name, w: num(w), r: Math.round(r), u: now };
+    const pl = planAt(sg, t0 + i);
+    if (pl) Object.assign(rec, { pw: pl.w, pr: pl.r, pp: r4(pl.p), po: r1(sg.orm), pn: sg.plan.length });
+    S.sets.push(rec);
+  }
   cur.ex = name; cur.w = num(w); cur.r = Math.round(r);
-  touch();
   const done = todaySets(name).length;
-  const sg = suggest(name);
+  fillCur(sg, todaySets(name));
+  touch();
+  const np = planAt(sg, done);
   let msg = `${name} ${fmtW(w)} ${r}回${n > 1 ? `×${n}セット` : ''} を記録。今日${done}セット目`;
   let short = `✓ ${fmtW(w)} × ${r}回${n > 1 ? ` ×${n}` : ''}・${done}/${sg.sets}セット`;
+  if (np) { msg += `。次は${fmtW(np.w)}で${np.r}回`; short += `　次 ${fmtW(np.w)}×${np.r}`; }
   if (done === sg.sets) {
     msg += `。目標の${sg.sets}セット完了`;
     if (sessionInfo()) {
       const nx = nextItem(name);
-      if (nx) { const s2 = suggest(nx); msg += `。次は${nx}${s2.first ? '' : `、${fmtW(s2.w)}で${s2.r}回`}`; short += `　次は${nx}`; selectEx(nx, false); }
+      if (nx) { const s2 = suggest(nx); msg += `。次は${nx}${s2.first ? '' : `、${planSay(s2, todaySets(nx).length)}`}`; short += `　次は${nx}`; selectEx(nx, false); }
       else { msg += '。パターンの全種目が完了しました。お疲れさまでした'; short += '　全種目完了！'; }
     }
   }
@@ -1121,11 +1305,11 @@ function selectEx(name, speak = false) {
   cur.ex = name;
   const sg = suggest(name);
   const t = todaySets(name);
-  if (t.length) { const l = t[t.length - 1]; cur.w = l.w; cur.r = l.r; }
-  else { cur.w = sg.w ?? ''; cur.r = sg.r ?? ''; }
+  fillCur(sg, t);
   go('today');
   if (speak) {
     if (sg.first) say(`${name}は記録がありません。${sg.reason}`);
+    else if (sg.plan && t.length < sg.plan.length) say(`${name}、今日は${planSay(sg, t.length)}${t.length ? `。${t.length}セット完了済み` : ''}`);
     else say(`${name}、今日は${fmtW(sg.w)}で${sg.r}回を${sg.sets}セット${t.length ? `。${t.length}セット完了済み` : ''}`);
   }
 }
@@ -1263,7 +1447,10 @@ function mergeData(a, b) {
   // 種目ごとのメモ（マシンの設定など）：種目名ごとに新しい方を残す
   const notes = { ...(a.notes || {}) };
   for (const [k, v] of Object.entries(b.notes || {})) if (!notes[k] || (v.u || 0) > (notes[k].u || 0)) notes[k] = v;
-  return { sets: [...m.values()].sort((x, y) => x.ts - y.ts), customEx: [...c.values()], patterns: [...pm.values()], game, notes };
+  // セットの組み方：種目名ごとに新しい方を残す
+  const plans = { ...(a.plans || {}) };
+  for (const [k, v] of Object.entries(b.plans || {})) if (!plans[k] || (v.u || 0) > (plans[k].u || 0)) plans[k] = v;
+  return { sets: [...m.values()].sort((x, y) => x.ts - y.ts), customEx: [...c.values()], patterns: [...pm.values()], game, notes, plans };
 }
 
 function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), 1500); }
@@ -1295,7 +1482,7 @@ async function syncNow(interactive) {
       const j = await r.json();
       if (j.files && j.files[0]) { id = j.files[0].id; remote = (await getFile(id)) || null; }
     }
-    const merged = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes }, remote || {});
+    const merged = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, plans: S.plans }, remote || {});
     const body = JSON.stringify({ app: 'training-log', version: 1, savedAt: new Date().toISOString(), ...merged });
     if (id) {
       const r = await gfetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`,
@@ -1311,8 +1498,8 @@ async function syncNow(interactive) {
       id = (await r.json()).id;
     }
     // 同期中に追加された記録も失わないよう再マージ
-    const fin = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes }, merged);
-    S.sets = fin.sets; S.customEx = fin.customEx; S.patterns = fin.patterns; S.notes = fin.notes; if (fin.game) S.game = fin.game;
+    const fin = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, plans: S.plans }, merged);
+    S.sets = fin.sets; S.customEx = fin.customEx; S.patterns = fin.patterns; S.notes = fin.notes; S.plans = fin.plans; if (fin.game) S.game = fin.game;
     S.sync.fileId = id; S.sync.lastSync = Date.now();
     if (S.sync.seq === seq) S.sync.dirty = false;
     save();
@@ -1411,7 +1598,7 @@ function renderRest() {
 }
 
 // ---------- 記録の引っ越し（コピー＆貼り付け） ----------
-const dumpJson = () => JSON.stringify({ app: 'training-log', version: 1, sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, settings: { repMin: S.settings.repMin, repMax: S.settings.repMax, rest: S.settings.rest, weekGoal: S.settings.weekGoal } });
+const dumpJson = () => JSON.stringify({ app: 'training-log', version: 1, sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, plans: S.plans, settings: { repMin: S.settings.repMin, repMax: S.settings.repMax, rest: S.settings.rest, weekGoal: S.settings.weekGoal, planOn: S.settings.planOn, ormUp: S.settings.ormUp } });
 async function copyOut() {
   const txt = dumpJson();
   try { await navigator.clipboard.writeText(txt); toast(`${S.sets.filter(s => !s.del).length}セット分をコピーしました。移した先の「読み込み」に貼り付けてください`); return; } catch (e) { /* 下で手動コピー */ }
@@ -1425,10 +1612,10 @@ function pasteIn() {
       try {
         const j = JSON.parse(m.querySelector('#mv-in').value.trim());
         if (!j || !Array.isArray(j.sets)) throw 0;
-        const before = S.sets.length, mg = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes }, j);
-        S.sets = mg.sets; S.customEx = mg.customEx; S.patterns = mg.patterns; S.notes = mg.notes;
+        const before = S.sets.length, mg = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, plans: S.plans }, j);
+        S.sets = mg.sets; S.customEx = mg.customEx; S.patterns = mg.patterns; S.notes = mg.notes; S.plans = mg.plans;
         if (j.game && (!S.game || (j.game.u || 0) >= (S.game.u || 0))) S.game = j.game;
-        if (j.settings) for (const k of ['repMin', 'repMax', 'rest', 'weekGoal']) if (j.settings[k] != null) S.settings[k] = j.settings[k];
+        if (j.settings) for (const k of ['repMin', 'repMax', 'rest', 'weekGoal', 'planOn', 'ormUp']) if (j.settings[k] != null) S.settings[k] = j.settings[k];
         close(null); touch(); toast(`読み込みました（${S.sets.length - before}セット追加）`);
       } catch (e) { toast('読み込めませんでした。書き出した文字をそのまま貼り付けてください'); }
     })));
@@ -1507,13 +1694,15 @@ function renderToday() {
   let h = sessionHtml();
   if (cur.ex) {
     const ex = exInfo(cur.ex), sg = suggest(cur.ex), t = todaySets(cur.ex), inc = INC[ex.equip] || 1;
-    const goal = sg.first ? (sg.w === 0 ? `自重 × できる回数 × ${sg.sets}セット` : `${sg.r}回できる重量を探す × ${sg.sets}セット`)
+    const goal = sg.plan ? sugText(sg) : sg.first ? (sg.w === 0 ? `自重 × できる回数 × ${sg.sets}セット` : `${sg.r}回できる重量を探す × ${sg.sets}セット`)
       : `${fmtW(sg.w)} × ${sg.r}回 × ${sg.sets}セット`;
     const done = sg.sets > 0 && t.length >= sg.sets;
     h += `<section class="card ex-card">
       <div class="ex-head"><h2>${esc(ex.name)}</h2><span class="tag">${esc(ex.part)}・${esc(ex.equip)}</span><button class="x" data-act="clear" aria-label="選択解除">✕</button></div>
-      ${done ? `<div class="sugg done"><div class="lbl">今日の分は完了 ✓</div><div class="goal">${t.length}セット記録済み</div><div class="why">今日の目安は ${goal}。続けるなら、もう1セット記録できます。</div></div>`
-        : `<div class="sugg ${sg.up ? 'up' : sg.down ? 'down' : ''}"><div class="lbl">今日の目安</div><div class="goal">${goal}</div><div class="why">${esc(sg.reason)}</div></div>`}
+      ${sg.plan ? `<div class="sugg plan ${done ? 'done' : sg.up ? 'up' : sg.down ? 'down' : ''}"><div class="plan-h"><span class="lbl">${done ? '今日の分は完了 ✓' : '今日のセット'}</span><span class="orm-b">1RM ${r1(sg.orm)}kg</span><button class="pl-edit" data-act="plan-edit">✎ 組み方</button></div>
+          ${planHtml(ex.name, sg, t)}<div class="why">${esc(sg.reason)}${done ? '。続けるなら、もう1セット記録できます' : ''}</div></div>`
+        : done ? `<div class="sugg done"><div class="lbl">今日の分は完了 ✓</div><div class="goal">${t.length}セット記録済み</div><div class="why">今日の目安は ${goal}。続けるなら、もう1セット記録できます。</div></div>`
+        : `<div class="sugg ${sg.up ? 'up' : sg.down ? 'down' : ''}"><div class="lbl">今日の目安</div><div class="goal">${goal}</div><div class="why">${esc(sg.reason)}${planOn() && planUsable(ex.name) ? '<br>記録すると、このセットの組み方を覚えて、次回から推定1RMで各セットの重量・回数を出します。' : ''}</div></div>`}
       ${sg.last ? `<div class="last">前回 ${fmtDate(sg.last.date)}：${esc(setsLine(sg.last.sets))}</div>` : ''}
       ${ex.equip === 'ダンベル' ? '<div class="note">ダンベルは片手の重量で記録</div>' : ''}
       ${exNoteHtml(ex.name)}
@@ -1856,7 +2045,9 @@ function renderSettings() {
   </section>`) + `
   <section class="card"><h3>提案の設定</h3>
     <div class="row2"><label class="field">目標回数の下限<input id="rmin" type="number" inputmode="numeric" value="${st.repMin}"></label><label class="field">上限<input id="rmax" type="number" inputmode="numeric" value="${st.repMax}"></label></div>
-    <p class="muted small">前回すべてのセットで上限回数に届いたら重量を上げ（バーベル・マシン +2.5kg、ダンベル +1kg）、下限から再スタート。2回続けて下限に届かなければ約10%下げます。</p>
+    <label class="toggle"><input id="plan-on" type="checkbox" ${st.planOn !== false ? 'checked' : ''}> セットの組み方を種目ごとに覚えて、推定1RMから各セットの重量・回数を出す</label>
+    <label class="field">前回の目標をすべて達成したときの推定1RMの上げ幅<select id="orm-up">${[[0, '上げない'], [1, '+1%'], [2, '+2%'], [2.5, '+2.5%'], [3, '+3%'], [5, '+5%']].map(([v, l]) => opt(v, l, +st.ormUp)).join('')}</select></label>
+    <p class="muted small">セットの組み方：各セットの重量を推定1RMに対する割合で覚え、次回はそのときの推定1RMで計算してセットごとに入れます。目標をすべて達成したら上の幅だけ1RMを上げ（重量が変わらないときは一番重いセットを1段階アップ）、届かなかったら記録から出した1RMで計算し直します。組み方は種目カードの「✎ 組み方」で直せます。<br>はじめての種目と自重の種目は、目標回数の範囲で提案します：前回すべてのセットで上限回数に届いたら重量を上げ（バーベル・マシン +2.5kg、ダンベル +1kg）、下限から再スタート。2回続けて下限に届かなければ約10%下げます。</p>
     <label class="toggle"><input id="speak" type="checkbox" ${st.speak ? 'checked' : ''}> 音声で読み上げる</label>
     <label class="toggle"><input id="confirm-rec" type="checkbox" ${st.confirmRec !== false ? 'checked' : ''}> 声・入力欄で記録するとき、重量と回数を確認・修正してから記録する</label>
   </section>
@@ -1919,7 +2110,7 @@ function dataDialog(kind) {
       close(null);
       const a = b.dataset.d;
       if (a === 'copy-out') copyOut(); else if (a === 'paste-in') pasteIn(); else if (a === 'csv') exportCsv();
-      else download(`training-log-${today()}.json`, JSON.stringify({ app: 'training-log', version: 1, sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes }, null, 1), 'application/json');
+      else download(`training-log-${today()}.json`, JSON.stringify({ app: 'training-log', version: 1, sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, plans: S.plans }, null, 1), 'application/json');
     }));
     const f = m.querySelector('#imp'); if (f) f.addEventListener('change', () => setTimeout(() => close(null), 0));
   });
@@ -2273,6 +2464,7 @@ function bind() {
     if (d.tunit) { trend.unit = d.tunit; return updTrend(); }
     if (d.tmetric) { trend.metric = d.tmetric; return updTrend(); }
     if (d.pick) { pick.tab = d.pick; return render(); }
+    if (d.pset != null && cur.ex) { const np = planAt(suggest(cur.ex), +d.pset); if (np) { cur.w = np.w; cur.r = np.r; render(); toast(`${+d.pset + 1}セット目の目標 ${fmtW(np.w)} × ${np.r}回 を入れました`); } return; }
     if (d.unit) { hist.unit = d.unit; hist.anchor = hist.anchor || today(); return render(); }
     if (d.hnav) { hist.anchor = addUnit(hist.anchor, hist.unit, +d.hnav); return render(); }
     if (d.hmetric) { hist.metric = d.hmetric; render(); return; }
@@ -2285,6 +2477,7 @@ function bind() {
       case 'hist-more': hist.more = (hist.more || 10) + 20; return render();
       case 'hint-x': S.settings.hintOff = 1; save(); toast('説明を閉じました（右上の「？」からいつでも使い方を見られます）'); return render();
       case 'note': return editNote(cur.ex);
+      case 'plan-edit': return planDialog(cur.ex);
       case 'w-': case 'w+': {
         const inc = +d.inc || 1; const v = +($('#in-w').value || 0) + (d.act === 'w+' ? inc : -inc);
         cur.w = Math.max(0, num(v)); $('#in-w').value = cur.w; updOrm(); return;
@@ -2325,7 +2518,7 @@ function bind() {
       case 'seed': return seedSample();
       case 'wipe': if (await confirmDialog('すべての記録を消しますか？')) { S.sets = []; S.customEx = []; cur.ex = null; touch(); toast('消しました'); } return;
       case 'csv': return exportCsv();
-      case 'json': return download(`training-log-${today()}.json`, JSON.stringify({ app: 'training-log', version: 1, sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes }, null, 1), 'application/json');
+      case 'json': return download(`training-log-${today()}.json`, JSON.stringify({ app: 'training-log', version: 1, sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, plans: S.plans }, null, 1), 'application/json');
     }
   });
   // 重量・回数の欄をタップしたら中身を選択して、そのまま打ち直せるようにする
@@ -2342,6 +2535,8 @@ function bind() {
   document.addEventListener('change', async e => {
     const id = e.target.id;
     if (id === 'cid') { S.settings.clientId = e.target.value.trim(); S.sync.connected = false; S.sync.token = null; S.sync.email = null; save(); renderBadge(); }
+    if (id === 'plan-on') { S.settings.planOn = e.target.checked; save(); if (cur.ex) fillCur(suggest(cur.ex), todaySets(cur.ex)); }
+    if (id === 'orm-up') { S.settings.ormUp = +e.target.value; save(); if (cur.ex) fillCur(suggest(cur.ex), todaySets(cur.ex)); }
     if (id === 'rmin' || id === 'rmax') { const v = parseInt(e.target.value, 10); if (v > 0) { S.settings[id === 'rmin' ? 'repMin' : 'repMax'] = v; save(); } }
     if (id && id.startsWith('hj-')) {
       const u = hist.unit, v = e.target.value;
@@ -2365,8 +2560,8 @@ function bind() {
     if (id === 'imp' && e.target.files[0]) {
       try {
         const j = JSON.parse(await e.target.files[0].text());
-        const m = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes }, j);
-        const before = S.sets.length; S.sets = m.sets; S.customEx = m.customEx; S.patterns = m.patterns; S.notes = m.notes; if (m.game) S.game = m.game; touch();
+        const m = mergeData({ sets: S.sets, customEx: S.customEx, patterns: S.patterns, game: S.game, notes: S.notes, plans: S.plans }, j);
+        const before = S.sets.length; S.sets = m.sets; S.customEx = m.customEx; S.patterns = m.patterns; S.notes = m.notes; S.plans = m.plans; if (m.game) S.game = m.game; touch();
         toast(`読み込みました（${S.sets.length - before}件追加）`);
       } catch (err) { toast('JSONを読み込めませんでした'); }
     }
@@ -4051,6 +4246,7 @@ const TM = {
   sess: `<div class="tm-card"><div class="tm-h"><b>📋 胸の日</b><span class="tm-tag">1/5種目</span><span class="tm-x">✕</span></div>
     <div class="tm-li done">✓ ベンチプレス <small>3/3</small></div><div class="tm-li cur">2 インクラインダンベルプレス <small>0/3</small></div><div class="tm-li">3 ダンベルフライ <small>0/3</small></div>
     <div class="tm-btn">次の種目へ ▶ インクラインダンベルプレス</div></div>`,
+  plan: `<div class="tm-card"><div class="tm-h"><b>今日のセット</b><span class="tm-tag">1RM 100kg</span></div><div class="tm-in"><span>1</span><span class="tm-box">50 kg × 10</span><small>50%</small></div><div class="tm-in"><span>2</span><span class="tm-box">70 kg × 6</span><small>70%</small></div><div class="tm-in"><span>3</span><span class="tm-box">80 kg × 5</span><small>80%</small></div><div class="tm-btns"><span>✎ 組み方</span></div></div>`,
   confirm: `<div class="tm-card"><b>この内容で記録しますか？</b><div class="tm-in"><span>スクワット</span><span class="tm-box">80 kg</span><span class="tm-box">8 回</span><span class="tm-box">3 セット</span></div><div class="tm-btns"><span>キャンセル</span><span class="on">記録する</span></div></div>`,
   edit: `<div class="tm-card"><b>記録を修正</b><div class="tm-in"><span class="tm-box">種目 ▾</span><span class="tm-box">60 kg</span><span class="tm-box">10 回</span><span class="tm-box">日付</span></div><div class="tm-btns"><span class="del">削除</span><span class="on">保存</span></div></div>`,
   period: `<div class="tm-card"><div class="tm-seg"><span>日</span><span class="on">週</span><span>月</span><span>四半期</span><span>年</span></div><div class="tm-nav"><span>‹</span><b>11/23〜11/29</b><span>›</span></div></div>`,
@@ -4065,7 +4261,7 @@ function tutDemoEx() {
   const n = recentExNames(12).find(x => !['自重', 'チューブ'].includes(exInfo(x).equip)) || TUT_DEMO_EX;
   const sg = suggest(n), t = todaySets(n);
   cur.ex = n;
-  if (t.length) { cur.w = t[t.length - 1].w; cur.r = t[t.length - 1].r; } else { cur.w = sg.w ?? ''; cur.r = sg.r ?? ''; }
+  fillCur(sg, t);
 }
 const noEx = () => { cur.ex = null; };
 
@@ -4101,7 +4297,8 @@ const TUT_TOPICS = [
   ] },
 
   { id: 'record', g: 'トレーニング', icon: '✍️', name: '重量・回数を記録する', steps: [
-    { tab: 'today', setup: tutDemoEx, sel: '.ex-card .sugg', t: '今日の目安', b: '前回の記録から、今日の<b>重量×回数×セット数</b>を提案します。目標回数（初期値8〜12回）の上限に全セット届いたら重量アップ、2回続けて下限に届かなければ約10%ダウン。範囲は設定で変えられます。' },
+    { tab: 'today', setup: tutDemoEx, sel: '.ex-card .sugg', t: '今日のセット', b: '種目ごとに<b>セットの組み方</b>（アップ・メイン・バックオフなど、各セットの重量と回数）を覚えて、<b>推定1RM</b>から今日の各セットの重量・回数を出します。重量・回数の欄には<b>次のセットの目標</b>が自動で入り、セットの行をタップするとその目標を入れられます。<br>前回の目標をすべて達成したら1RMを少し上げて計算（上げ幅は設定で変更）。はじめての種目と自重の種目は、目標回数（初期値8〜12回）で提案します。' },
+    { tab: 'today', setup: tutDemoEx, sel: '.ex-card [data-act="plan-edit"]', t: 'セットの組み方を直す', b: '<b>「✎ 組み方」</b>で、セットごとの重量・回数を直したり、セットを足したり消したりできます。重量は推定1RMに対する%で覚えます。<b>固定</b>すると、記録しても組み方が変わりません。「今日の記録から作る」も使えます。', mock: TM.plan, alt: 'この種目を1回記録すると、こんな形でセットの組み方が出ます。' },
     { tab: 'today', setup: tutDemoEx, sel: '.ex-card .inputs', t: '重量・回数の入れ方', b: '<b>−・＋</b>で器具に合わせた幅（バーベル・マシン2.5kg、ダンベル1kgなど）で増減します。欄をタップすると中身が選ばれ、そのまま打ち直せます。<b>ダンベルは片手の重量</b>で記録します。' },
     { tab: 'today', setup: tutDemoEx, sel: '.ex-card .plate-btn', t: 'プレートで重量を入れる', b: 'バーに付けたプレートを選ぶと、合計の重量を計算して入れます。' },
     { tab: 'today', setup: tutDemoEx, sel: '.ex-card .orm', t: '推定1RMと目標の目安', b: 'ここを<b>タップすると開きます</b>。入れた重量・回数から<b>推定1RM</b>（1回だけ挙がる重さ）を出し、前回・ベストと比べます。「この重量なら何回」「この回数なら何kg」の目安も出ます。閉じていても、見出しに今の推定1RMが出ます。' },
