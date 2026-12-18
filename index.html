@@ -871,7 +871,7 @@ let S = loadState();
 const cur = { ex: null, w: '', r: '' };
 let browse = { parts: [], equip: null };
 let tab = 'today';
-const trend = { unit: 'week', metric: null, open: true };
+const trend = { unit: 'day', metric: null, open: true };
 const hist = { unit: 'day', anchor: null, ex: null, dayMonth: '', metric: 'orm' };
 
 function save() {
@@ -1938,7 +1938,7 @@ function trendHtml(name) {
   if (!trend.metric || !avail.includes(trend.metric)) trend.metric = avail[0];
   const head = `<button class="trend-tg" data-act="trend-tg">📈 推移 ${trend.open ? '▲' : '▼'}</button>`;
   if (!trend.open) return head;
-  const u = trend.unit, N = UNIT_N[u], end = startOf(today(), u);
+  const u = trend.unit, N = u === 'day' ? 14 : UNIT_N[u], end = startOf(today(), u);
   const keys = Array.from({ length: N }, (_, i) => addUnit(end, u, i - N + 1));
   const vals = keys.map(k => {
     const ss = S.sets.filter(s => !s.del && s.ex === name && inBucket(s, k, u));
@@ -1954,10 +1954,10 @@ function trendHtml(name) {
   const first = have[0], lastV = have[have.length - 1];
   const chg = have.length >= 2 && first ? Math.round((lastV / first - 1) * 100) : null;
   return `${head}<div class="trend">
-    <div class="seg sm">${[['week', '週'], ['month', '月'], ['quarter', '四半期'], ['year', '年']].map(([k, l]) => `<button class="${u === k ? 'on' : ''}" data-tunit="${k}">${l}</button>`).join('')}</div>
+    <div class="seg sm">${[['day', '2週間'], ['week', '週'], ['month', '月'], ['quarter', '四半期'], ['year', '年']].map(([k, l]) => `<button class="${u === k ? 'on' : ''}" data-tunit="${k}">${l}</button>`).join('')}</div>
     <div class="chips">${avail.map(m => `<button class="chip ${trend.metric === m ? 'on' : ''}" data-tmetric="${m}">${m === 'vol' && bw ? '総回数' : METRICS[m][0]}</button>`).join('')}</div>
     ${trend.metric === 'vol' ? barChart(keys, u, vals, fmt, label) : lineChart(keys, u, vals, fmt, label)}
-    ${have.length ? `<p class="muted small">直近${N}${{ week: '週', month: 'か月', quarter: '四半期', year: '年' }[u]}の${label}（各期間の${trend.metric === 'vol' ? '合計' : '最高'}）${chg != null ? `：最初の期間から <b class="${chg >= 0 ? 'upc' : 'dnc'}">${chg >= 0 ? '+' : ''}${chg}%</b>` : ''}</p>` : ''}
+    ${have.length ? `<p class="muted small">直近${N}${{ day: '日', week: '週', month: 'か月', quarter: '四半期', year: '年' }[u]}の${label}（各${u === 'day' ? '日' : '期間'}の${trend.metric === 'vol' ? '合計' : '最高'}）${chg != null ? `：最初の${u === 'day' ? '記録日' : '期間'}から <b class="${chg >= 0 ? 'upc' : 'dnc'}">${chg >= 0 ? '+' : ''}${chg}%</b>` : ''}</p>` : ''}
   </div>`;
 }
 
