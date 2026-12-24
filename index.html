@@ -1656,13 +1656,17 @@ function sessionHtml() {
   const si = sessionInfo(); if (!si) return '';
   const fin = si.items.filter(i => i.done >= i.target).length;
   return `<section class="card sess"><div class="ex-head"><h2 class="sm">📋 ${esc(si.p.name)}</h2><span class="tag">${fin}/${si.items.length}種目</span><button class="x" data-act="end-sess" aria-label="パターンを終了">✕</button></div>
-    <ol class="plist">${si.items.map((i, k) => `<li class="${i.n === cur.ex ? 'cur' : ''} ${i.done >= i.target ? 'done' : ''}"><button data-ex="${esc(i.n)}"><span class="ck">${i.done >= i.target ? '✓' : k + 1}</span><span class="nm">${esc(i.n)}</span><span class="meta">${i.done}/${i.target}・${esc(sugText(i.sg))}</span></button></li>`).join('')}</ol>
-    ${cur.ex && si.items.some(i => i.n === cur.ex) && nextItem(cur.ex) ? `<button class="ghost slim" data-act="next">次の種目へ ▶ ${esc(nextItem(cur.ex))}</button>` : ''}</section>`;
+    <ol class="plist">${si.items.map((i, k) => `<li class="${i.n === cur.ex ? 'cur' : ''} ${i.done >= i.target ? 'done' : ''}"><button data-ex="${esc(i.n)}"><span class="ck">${i.done >= i.target ? '✓' : k + 1}</span><span class="nm">${esc(i.n)}</span><span class="meta">${i.done}/${i.target}・${esc(sugText(i.sg))}</span></button></li>`).join('')}</ol></section>`;
+}
+// パターン中：種目カードの記録ボタンの下に出す「次の種目へ」
+function nextHtml() {
+  const si = sessionInfo(), nx = si && si.items.some(i => i.n === cur.ex) && nextItem(cur.ex);
+  return nx ? `<button class="ghost slim" data-act="next">次の種目へ ▶ ${esc(nx)}</button>` : '';
 }
 
 function renderToday() {
   const el = $('#view-today');
-  let h = sessionHtml();
+  let h = cur.ex ? '' : sessionHtml(); // 種目を選んでいるときは、入力中の種目カードを一番上に出す（メニューはその下）
   if (cur.ex) {
     const ex = exInfo(cur.ex), sg = suggest(cur.ex), t = todaySets(cur.ex), inc = INC[ex.equip] || 1;
     const goal = sg.plan ? sugText(sg) : sg.first ? (sg.w === 0 ? `自重 × できる回数 × ${sg.sets}セット` : `${sg.r}回できる重量を探す × ${sg.sets}セット`)
@@ -1685,9 +1689,11 @@ function renderToday() {
       ${ormHtml(cur.ex) ? `<details class="orm" id="orm-d" ${S.settings.ormOpen ? 'open' : ''}><summary id="orm-s">${ormSum(cur.ex)}</summary><div id="orm">${ormHtml(cur.ex)}</div></details>` : ''}
       <button class="primary" data-act="rec">${done ? 'もう1セット記録' : '1セット記録'}</button>
       <div class="progress">${Array.from({ length: Math.max(sg.sets, t.length) }, (_, i) => `<span class="dot ${i < t.length ? 'done' : ''}"></span>`).join('')}<span>今日 ${t.length} / ${sg.sets} セット</span></div>
+      ${nextHtml()}
       <div class="trendbox">${trendHtml(cur.ex)}</div>
     </section>`;
     h = h.replace('data-act="w-"', `data-act="w-" data-inc="${inc}"`).replace('data-act="w+"', `data-act="w+" data-inc="${inc}"`);
+    h += sessionHtml();
   } else {
     const days = new Set(S.sets.filter(x => !x.del).map(x => x.date)).size;
     if (!S.settings.hintOff && days < 3) h += `<section class="card empty hint"><button class="x hint-x" data-act="hint-x" aria-label="この説明を閉じる">✕</button><p>下のリストから<b>種目</b>か<b>パターン</b>を選ぶと、前回の記録から今日の重量・回数の目安が出ます。</p><p class="muted small">上の入力欄に「ベンチ」と打って探したり、「ベンチプレス 60キロ 10回」でそのまま記録もできます。</p></section>`;
@@ -4062,7 +4068,7 @@ const TUT_TOPICS = [
     { tab: 'today', setup: tutDemoEx, sel: '.ex-card .ex-head .x', t: '✕で選び直す', b: '種目カード右上の<b>✕</b>で選択を外すと、種目の一覧と入力欄に戻るので、別の種目を選び直せます。' },
     { tab: 'today', setup: tutDemoEx, sel: 'nav [data-go="browse"]', t: '「種目」画面からすぐ切り替え', b: '✕を押さなくても、下の<b>「種目」</b>から別の種目をタップすれば、すぐにその種目に切り替わります。' },
     { tab: 'today', setup: tutDemoEx, sel: '#view-today .card.log .log-title', t: '今日やった種目に戻る', b: '下の「今日の記録」の<b>種目名をタップ</b>すると、その種目に戻ってセットを追加できます。', mock: TM.log, alt: '今日の記録があると、こんな形で表示されます。種目名をタップするとその種目に戻ります。' },
-    { tab: 'today', sel: '#view-today .card.sess', t: 'パターン中の切り替え', b: 'パターンで始めると上にメニューが出ます。<b>種目名をタップ</b>するか、<b>「次の種目へ」</b>で順番に進めます。✕でパターンを終わります。', mock: TM.sess, alt: 'パターンを始めると、こんなメニューが上に出ます。' },
+    { tab: 'today', sel: '#view-today .card.sess', t: 'パターン中の切り替え', b: 'パターンで始めるとメニューが出ます（種目を選んでいるときは種目カードの下）。<b>種目名をタップ</b>するか、種目カードの<b>「次の種目へ」</b>で順番に進めます。✕でパターンを終わります。', mock: TM.sess, alt: 'パターンを始めると、こんなメニューが出ます。' },
   ] },
 
   { id: 'record', g: 'トレーニング', icon: '✍️', name: '重量・回数を記録する', steps: [
@@ -4081,7 +4087,7 @@ const TUT_TOPICS = [
     { tab: 'today', setup: () => { noEx(); pick.tab = 'pattern'; }, sel: '#view-today .picker .pats', t: 'パターンとは', b: '「胸の日」「脚の日」のような、<b>その日にやる種目の並び</b>です。名前をタップするとそのパターンで始まり、最初の種目が選ばれます。' },
     { tab: 'today', setup: () => { noEx(); pick.tab = 'pattern'; }, sel: '#view-today .picker [data-pedit]', t: 'パターンを編集', b: '<b>「編集」</b>で、名前・種目の追加・並べ替え・削除ができます。' },
     { tab: 'today', setup: () => { noEx(); pick.tab = 'pattern'; }, sel: '#view-today .picker .pats .row2', t: '新しく作る', b: '<b>「＋ 新しいパターン」</b>で一から作るか、<b>「今日の記録から作る」</b>で今日やった種目の順番をそのままパターンにできます。' },
-    { tab: 'today', sel: '#view-today .card.sess', t: 'パターンの進め方', b: '始めると上にメニューが出て、終わった種目に ✓ が付きます。<b>「次の種目へ」</b>で進み、✕で終了します。', mock: TM.sess },
+    { tab: 'today', sel: '#view-today .card.sess', t: 'パターンの進め方', b: '始めるとメニューが出て、終わった種目に ✓ が付きます。種目カードの<b>「次の種目へ」</b>で進み、✕で終了します。', mock: TM.sess },
   ] },
 
   { id: 'edit', g: '記録を見る・直す', icon: '🩹', name: '記録を直す・消す', steps: [
